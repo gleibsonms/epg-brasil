@@ -1,0 +1,23 @@
+{
+  "id_patterns": [
+    ".br",
+    "-br",
+    ":br",
+    "brasil",
+    "br"
+  ],
+  "name_keywords": [
+    "brasil",
+    "globo",
+    "band",
+    "sbt",
+    "record",
+    "redetv",
+    "cultura",
+    "tv brasil",
+    "tvband"
+  ],
+  "lang_prefixes": [
+    "pt"
+  ]
+}

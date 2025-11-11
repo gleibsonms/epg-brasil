@@ -1,0 +1,26 @@
+name: Filter EPG (BR)
+
+on:
+  workflow_dispatch:
+    inputs:
+      epg_url:
+        description: 'URL to epg.xml (optional)'
+        required: false
+
+jobs:
+  run-filter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.x'
+      - name: Run filter
+        run: |
+          python filter_epg.py --input epg.xml --output out || python filter_epg.py --url "${{ github.event.inputs.epg_url }}" --output out
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: epg-filtered
+          path: out/
