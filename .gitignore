@@ -2,3 +2,10 @@ __pycache__/
 *.pyc
 out/
 .venv/
+*.m3u
+*.m3u8
+*.xml
+*.xml.gz
+*.csv
+.env*
+public/
