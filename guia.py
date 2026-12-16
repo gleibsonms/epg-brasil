@@ -73,7 +73,7 @@ def sem_conflitos(programas):
     finais = [p[1] for p in ordenados]
     melhor = [(0, 0)]
     escolhas = []
-    for i, (inicio, fim, _) in enumerate(ordenados):
+    for i, (inicio, fim, *_) in enumerate(ordenados):
         anterior = bisect_right(finais, inicio, 0, i)
         duracao, total = melhor[anterior]
         incluir = (duracao + int((fim - inicio).total_seconds()), total + 1)
@@ -97,17 +97,17 @@ def xmltv(raiz):
 
 
 def montar(nomes, principal, alternativas, externo, segredos, agora, reserva=None):
-    raiz = ET.Element("tv")
+    raiz = ET.Element("tv", {"generator-info-name": "EPG Brasil"})
     grade = {}
     reserva = reserva or {}
     for chave, nome in nomes.items():
         programas = principal.get(chave, [])
-        if not any(fim > agora for _, fim, _ in programas):
+        if not any(p[1] > agora for p in programas):
             programas = reserva.get(chave, [])
         secundaria = externo.get(alternativas.get(chave), [])
-        if not any(fim > agora for _, fim, _ in programas):
+        if not any(p[1] > agora for p in programas):
             programas = secundaria
-        if not chave or not any(fim > agora for _, fim, _ in programas):
+        if not chave or not any(p[1] > agora for p in programas):
             continue
         grade[chave] = sem_conflitos(programas)
         if secundaria and secundaria is not programas:
@@ -116,7 +116,7 @@ def montar(nomes, principal, alternativas, externo, segredos, agora, reserva=Non
             grade[chave].extend(sem_conflitos([p for p in secundaria if p[0] >= ultimo]))
         if grade[chave]:
             canal = ET.SubElement(raiz, "channel", id=chave)
-            ET.SubElement(canal, "display-name").text = nome
+            ET.SubElement(canal, "display-name", lang="pt").text = nome
 
     # Mesmo no modo de reserva, exige ampla cobertura dos canais mapeados.
     mapeados = nomes.keys() & alternativas.keys()
@@ -124,14 +124,16 @@ def montar(nomes, principal, alternativas, externo, segredos, agora, reserva=Non
                      and len(grade.keys() & mapeados) < max(1, len(mapeados) * 0.8)):
         raise Falha("Cobertura muito baixa. Última publicação preservada.")
     for chave in ("globo.sp.br", "globo.rio.br"):
-        if chave in nomes and not any(a <= agora < b for a, b, _ in grade.get(chave, [])):
+        if chave in nomes and not any(p[0] <= agora < p[1] for p in grade.get(chave, [])):
             raise Falha("Sem programação vigente nos canais de referência.")
 
     for chave, programas in grade.items():
         for inicio, fim, titulo in programas:
             p = ET.SubElement(raiz, "programme", start=inicio.strftime(DATA),
                               stop=fim.strftime(DATA), channel=chave)
-            ET.SubElement(p, "title").text = titulo
+            ET.SubElement(p, "title", lang="pt").text = titulo
+            # Alguns importadores exigem desc. Mantém somente o título público.
+            ET.SubElement(p, "desc", lang="pt").text = titulo
     xml = xmltv(raiz)
     texto = xml.decode("utf-8").casefold()
     if URL.search(texto) or any(s.casefold() in texto for s in segredos):
@@ -164,7 +166,7 @@ def gerar():
     xml = montar(nomes, principal, alternativas, externo, (servidor, login, senha),
                  datetime.now(timezone.utc), reserva)
     # Todas as opções são derivadas do mesmo conteúdo já validado.
-    amostra = ET.Element("tv")
+    amostra = ET.Element("tv", {"generator-info-name": "EPG Brasil"})
     for item in ET.fromstring(xml):
         if item.get("id" if item.tag == "channel" else "channel") in {"globo.sp.br", "globo.rio.br"}:
             amostra.append(item)
