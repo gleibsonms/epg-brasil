@@ -54,6 +54,8 @@ def ler(dados, desejados):
         titulo = (programa.findtext("title") or "").strip()
         if canal not in declarados or not titulo or URL.search(titulo):
             continue
+        if titulo.casefold().strip(". ") in {"programação não disponível", "to be announced"}:
+            continue
         try:
             inicio, fim = (datetime.strptime(programa.attrib[k], DATA) for k in ("start", "stop"))
         except (KeyError, ValueError):
@@ -87,20 +89,32 @@ def sem_conflitos(programas):
     return resultado[::-1]
 
 
-def montar(nomes, principal, alternativas, externo, segredos, agora):
+def montar(nomes, principal, alternativas, externo, segredos, agora, reserva=None):
     raiz = ET.Element("tv")
     grade = {}
+    reserva = reserva or {}
     for chave, nome in nomes.items():
         programas = principal.get(chave, [])
         if not any(fim > agora for _, fim, _ in programas):
-            programas = externo.get(alternativas.get(chave), [])
-        if chave and any(fim > agora for _, fim, _ in programas):
-            grade[chave] = sem_conflitos(programas)
+            programas = reserva.get(chave, [])
+        secundaria = externo.get(alternativas.get(chave), [])
+        if not any(fim > agora for _, fim, _ in programas):
+            programas = secundaria
+        if not chave or not any(fim > agora for _, fim, _ in programas):
+            continue
+        grade[chave] = sem_conflitos(programas)
+        if secundaria and secundaria is not programas:
+            # Mantém a fonte principal e acrescenta apenas horários posteriores.
+            ultimo = grade[chave][-1][1]
+            grade[chave].extend(sem_conflitos([p for p in secundaria if p[0] >= ultimo]))
+        if grade[chave]:
             canal = ET.SubElement(raiz, "channel", id=chave)
             ET.SubElement(canal, "display-name").text = nome
 
-    # Um erro de download, guia vencido ou parcial não deve substituir o último site.
-    if len(grade) < len(nomes) * 0.8 or not grade:
+    # Mesmo no modo de reserva, exige ampla cobertura dos canais mapeados.
+    mapeados = nomes.keys() & alternativas.keys()
+    if not grade or (len(grade) < len(nomes) * 0.8
+                     and len(grade.keys() & mapeados) < max(1, len(mapeados) * 0.8)):
         raise Falha("Cobertura muito baixa. Última publicação preservada.")
     for chave in ("globo.sp.br", "globo.rio.br"):
         if chave in nomes and not any(a <= agora < b for a, b, _ in grade.get(chave, [])):
@@ -126,15 +140,22 @@ def gerar():
     nomes = json.loads(gzip.decompress(base64.b64decode(catalogo, validate=True)))
     alternativas = json.loads((BASE / "alternativas.json").read_text(encoding="utf-8"))
     consulta = urlencode({"username": login, "password": senha})
-    principal = ler(baixar(servidor, "/xmltv.php?" + consulta, "Origem"), nomes)
+    reserva = ler((BASE / "reserva.xml.gz").read_bytes(), nomes)
+    try:
+        principal = ler(baixar(servidor, "/xmltv.php?" + consulta, "Origem"), nomes)
+    except (Falha, OSError, http.client.HTTPException, EOFError, ET.ParseError):
+        print("::warning::Origem indisponível. Usando registros ainda válidos e o guia alternativo.")
+        principal = {}
     try:
         externo = ler(baixar("vinnyoliveira.github.io", "/epg-br/epg.xml.gz", "Complemento"),
                       alternativas.values())
     except (Falha, OSError, http.client.HTTPException, EOFError, ET.ParseError):
-        print("::warning::Complemento indisponível. Usando apenas a grade de origem.")
+        print("::warning::Complemento indisponível.")
         externo = {}
+    if not principal and not externo:
+        raise Falha("As duas fontes estão indisponíveis. Última publicação preservada.")
     xml = montar(nomes, principal, alternativas, externo, (servidor, login, senha),
-                 datetime.now(timezone.utc))
+                 datetime.now(timezone.utc), reserva)
     # O artefato de Pages contém exclusivamente o XML validado.
     destino = BASE / "public"
     destino.mkdir(exist_ok=True)
