@@ -89,6 +89,13 @@ def sem_conflitos(programas):
     return resultado[::-1]
 
 
+def xmltv(raiz):
+    # Evita que toda a programação ocupe uma única linha de vários megabytes.
+    ET.indent(raiz, space="  ")
+    return (b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            + ET.tostring(raiz, encoding="utf-8") + b"\n")
+
+
 def montar(nomes, principal, alternativas, externo, segredos, agora, reserva=None):
     raiz = ET.Element("tv")
     grade = {}
@@ -122,10 +129,10 @@ def montar(nomes, principal, alternativas, externo, segredos, agora, reserva=Non
 
     for chave, programas in grade.items():
         for inicio, fim, titulo in programas:
-            p = ET.SubElement(raiz, "programme", channel=chave, start=inicio.strftime(DATA),
-                              stop=fim.strftime(DATA))
+            p = ET.SubElement(raiz, "programme", start=inicio.strftime(DATA),
+                              stop=fim.strftime(DATA), channel=chave)
             ET.SubElement(p, "title").text = titulo
-    xml = ET.tostring(raiz, encoding="utf-8", xml_declaration=True)
+    xml = xmltv(raiz)
     texto = xml.decode("utf-8").casefold()
     if URL.search(texto) or any(s.casefold() in texto for s in segredos):
         raise Falha("Publicação interrompida pelo controle de privacidade.")
@@ -156,12 +163,19 @@ def gerar():
         raise Falha("As duas fontes estão indisponíveis. Última publicação preservada.")
     xml = montar(nomes, principal, alternativas, externo, (servidor, login, senha),
                  datetime.now(timezone.utc), reserva)
-    # O artefato de Pages contém exclusivamente o XML validado.
+    # Todas as opções são derivadas do mesmo conteúdo já validado.
+    amostra = ET.Element("tv")
+    for item in ET.fromstring(xml):
+        if item.get("id" if item.tag == "channel" else "channel") in {"globo.sp.br", "globo.rio.br"}:
+            amostra.append(item)
+    arquivos = {"guia.xml": xml, "guia.xml.gz": gzip.compress(xml, mtime=0),
+                "globo.xml": xmltv(amostra)}
     destino = BASE / "public"
     destino.mkdir(exist_ok=True)
-    if destino.is_symlink() or any(p.name != "guia.xml" or p.is_symlink() for p in destino.iterdir()):
+    if destino.is_symlink() or any(p.name not in arquivos or p.is_symlink() for p in destino.iterdir()):
         raise Falha("A pasta pública não está isolada.")
-    (destino / "guia.xml").write_bytes(xml)
+    for nome, conteudo in arquivos.items():
+        (destino / nome).write_bytes(conteudo)
     print("XMLTV validado.", xml.count(b"<channel "), "IDs e", xml.count(b"<programme "), "programas.")
 
 
